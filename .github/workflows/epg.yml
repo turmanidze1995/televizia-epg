@@ -1,0 +1,44 @@
+name: EPG
+
+on:
+  schedule:
+    - cron: "23 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: epg
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+
+      - name: EPG-ის აგება
+        env:
+          CHANNELS_URL: ${{ secrets.EPG_CHANNELS_URL }}
+          EPG_SOURCES: |
+            http://epg.team/tvteam.xml.7.2
+        run: python epg_build.py
+
+      - name: გამოქვეყნება
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view epg >/dev/null 2>&1 || gh release create epg --title "EPG" --notes "ავტომატური EPG"
+          gh release upload epg epg.xml.gz --clobber
+
+      - name: schedule-ის გათიშვის თავიდან აცილება
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable epg.yml || true
