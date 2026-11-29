@@ -129,7 +129,7 @@ def main():
     ch_url = os.environ.get("CHANNELS_URL", "").strip()
     if not ch_url:
         sys.exit("CHANNELS_URL (secret EPG_CHANNELS_URL) არ არის მითითებული")
-    r = requests.get(ch_url, headers=UA, timeout=60)
+    r = requests.get(ch_url, headers=UA, timeout=180)
     r.raise_for_status()
     j = r.json()
     want_ids = {str(x).lower() for x in j.get("ids", [])}
@@ -139,6 +139,11 @@ def main():
         sys.exit("არხების სია ცარიელია")
 
     srcs = [u.strip() for u in re.split(r"[\s,]+", os.environ.get("EPG_SOURCES", "") or DEFAULT_SRC) if u.strip()]
+    for u in j.get("sources", []):          # საიტზე playlist-ებში მითითებული EPG წყაროები — ავტომატურად ემატება
+        u = str(u).strip()
+        if u.startswith("http") and u not in srcs and "televizia-epg" not in u:
+            srcs.append(u)
+    print(f"წყაროები: {len(srcs)}")
     now = int(time.time())
     found, progs, chans = set(), {}, {}
     ok_any = False
