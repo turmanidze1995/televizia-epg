@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "23 */4 * * *"
   workflow_dispatch:
+  push:
+    paths:
+      - "*.zip"            # ZIP ავტვირთოთ -> თავისით ამოიხსნება და აეწყობა
+      - epg_build.py
+      - epg_sources.txt
 
 permissions:
   contents: write
@@ -16,9 +21,30 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - name: ZIP-ის ამოხსნა და ფაილების ადგილზე ჩასმა
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            for z in "${zips[@]}"; do
+              rm -rf /tmp/x; mkdir /tmp/x; unzip -q -o "$z" -d /tmp/x
+              rm -rf /tmp/x/.github /tmp/x/*/.github
+              n=$(ls -A /tmp/x | wc -l)
+              if [ "$n" -eq 1 ] && [ -d "/tmp/x/$(ls -A /tmp/x)" ]; then src="/tmp/x/$(ls -A /tmp/x)"; else src=/tmp/x; fi
+              cp -rf "$src"/. .
+              git rm -q -f "$z"
+            done
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "ZIP-იდან ფაილების ამოხსნა" || true
+            git push
+          fi
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -27,8 +53,9 @@ jobs:
       - name: EPG-ის აგება
         env:
           CHANNELS_URL: ${{ secrets.EPG_CHANNELS_URL }}
-          EPG_SOURCES: |
-            http://epg.team/tvteam.xml.7.2
+          KEEP_PAST_DAYS: "3"
+          KEEP_FUTURE_DAYS: "5"
+          DESC_MAX: "300"
         run: python epg_build.py
 
       - name: გამოქვეყნება
@@ -36,7 +63,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view epg >/dev/null 2>&1 || gh release create epg --title "EPG" --notes "ავტომატური EPG"
-          gh release upload epg epg.xml.gz --clobber
+          FILES="epg.xml.gz epg_report.txt"
+          [ -f epg_full.xml.gz ] && FILES="$FILES epg_full.xml.gz"
+          gh release upload epg $FILES --clobber
 
       - name: schedule-ის გათიშვის თავიდან აცილება
         env:
