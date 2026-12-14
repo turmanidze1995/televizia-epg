@@ -1,14 +1,16 @@
 name: EPG
 
+# ეს ერთადერთი workflow ყველაფერს აკეთებს:
+#   1) თუ რეპოში update.zip ატვირთეთ — ამოარქივებს, ფაილებს ჩაანაცვლებს, zip-ს წაშლის;
+#   2) აგებს EPG-ს; 3) აქვეყნებს Release "EPG"-ზე.
+# (ცალკე unzip.yml აღარ არის საჭირო — წაშალეთ)
 on:
   schedule:
     - cron: "23 */4 * * *"
   workflow_dispatch:
   push:
     paths:
-      - "*.zip"            # ZIP ავტვირთოთ -> თავისით ამოიხსნება და აეწყობა
-      - epg_build.py
-      - epg_sources.txt
+      - "update.zip"
 
 permissions:
   contents: write
@@ -21,28 +23,30 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: ZIP-ის ამოხსნა და ფაილების ადგილზე ჩასმა
+      - name: update.zip-ის გამოყენება (თუ არის)
         run: |
-          shopt -s nullglob
-          zips=(*.zip)
-          if [ ${#zips[@]} -gt 0 ]; then
-            for z in "${zips[@]}"; do
-              rm -rf /tmp/x; mkdir /tmp/x; unzip -q -o "$z" -d /tmp/x
-              rm -rf /tmp/x/.github /tmp/x/*/.github
-              n=$(ls -A /tmp/x | wc -l)
-              if [ "$n" -eq 1 ] && [ -d "/tmp/x/$(ls -A /tmp/x)" ]; then src="/tmp/x/$(ls -A /tmp/x)"; else src=/tmp/x; fi
-              cp -rf "$src"/. .
-              git rm -q -f "$z"
+          set -e
+          if [ -f update.zip ]; then
+            rm -rf /tmp/u && mkdir -p /tmp/u
+            unzip -oq update.zip -d /tmp/u
+            for f in epg_build.py sources.txt README.md; do
+              p=$(find /tmp/u -type f -name "$f" ! -path '*/.github/*' | head -1)
+              if [ -n "$p" ]; then cp "$p" "./$f"; echo "განახლდა: $f"; fi
             done
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -m "ZIP-იდან ფაილების ამოხსნა" || true
-            git push
+            python3 -B -c "import ast;ast.parse(open('epg_build.py',encoding='utf-8').read())"
+            git rm -q update.zip
+            git config user.name "github-actions"
+            git config user.email "actions@users.noreply.github.com"
+            git add epg_build.py sources.txt README.md
+            git commit -m "update.zip-ის გამოყენება" || true
+            for i in 1 2 3; do
+              git pull --rebase -q origin main && git push -q && break
+              echo "push ცდა $i ვერ შედგა"; sleep 4
+            done
           fi
 
       - uses: actions/setup-python@v5
@@ -53,19 +57,21 @@ jobs:
       - name: EPG-ის აგება
         env:
           CHANNELS_URL: ${{ secrets.EPG_CHANNELS_URL }}
-          KEEP_PAST_DAYS: "3"
-          KEEP_FUTURE_DAYS: "5"
-          DESC_MAX: "300"
-        run: python epg_build.py
+          # თქვენი პირადი წყაროები — უმაღლესი პრიორიტეტი (დანარჩენი — sources.txt-ში).
+          EPG_SOURCES: |
+            http://epg.team/tvteam.xml.7.2
+          # EPG_NO_DEFAULTS: "1"     # sources.txt-ის გამორთვა
+          # EPG_DAYS: "4"
+        run: python -B epg_build.py
 
       - name: გამოქვეყნება
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view epg >/dev/null 2>&1 || gh release create epg --title "EPG" --notes "ავტომატური EPG"
-          FILES="epg.xml.gz epg_report.txt"
-          [ -f epg_full.xml.gz ] && FILES="$FILES epg_full.xml.gz"
-          gh release upload epg $FILES --clobber
+          files="epg.xml.gz report.txt"
+          [ -f channels.json ] && files="$files channels.json"
+          gh release upload epg $files --clobber
 
       - name: schedule-ის გათიშვის თავიდან აცილება
         env:
