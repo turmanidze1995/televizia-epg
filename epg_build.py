@@ -110,26 +110,61 @@ def xt(s):
 
 
 # ── არხების სია საიტიდან ───────────────────────────────────────────────────────────
+CACHE_FILE = E("EPG_CHANNELS_CACHE", "channels.json")
+
+
+def _parse_channels(j):
+    ids = {str(x).lower() for x in j.get("ids", [])}
+    names = {str(x) for x in j.get("names", [])}
+    srcs = [str(x) for x in j.get("sources", []) if str(x).startswith("http")]
+    return ids, names, srcs
+
+
 def load_wanted():
+    """არხების სია საიტიდან. თუ საიტი ვერ პასუხობს — ბოლოს წარმატებული სია Release-იდან (channels.json)."""
     url = (E("CHANNELS_URL") or "").strip()
-    if not url:
-        log("⚠ CHANNELS_URL არ არის მითითებული — ფილტრი გამორთულია")
+    j = None
+    if url:
+        try:
+            r = requests.get(url, timeout=60, headers=UA)
+            if r.status_code != 200:
+                log("⚠ არხების სია: საიტმა HTTP %s დააბრუნა" % r.status_code)
+                if r.status_code == 403:
+                    log("   (403 = არასწორი გასაღები ან Cloudflare აჩერებს GitHub-ის მოთხოვნას)")
+                elif r.status_code >= 500:
+                    log("   (5xx = საიტზე PHP შეცდომა ან Cloudflare-ის SSL შეცდომა)")
+            else:
+                j = r.json()
+                try:
+                    with open(CACHE_FILE, "w", encoding="utf-8") as f:
+                        import json as _json
+                        _json.dump(j, f, ensure_ascii=False)
+                except OSError:
+                    pass
+        except Exception as e:  # URL-ს არ ვბეჭდავთ (შეიცავს გასაღებს)
+            log("⚠ არხების სია ვერ ჩამოიტვირთა (%s)" % type(e).__name__)
+    else:
+        log("⚠ CHANNELS_URL არ არის მითითებული")
+
+    if j is None:                                   # ვცდით ბოლო წარმატებულ სიას
+        repo = E("GITHUB_REPOSITORY", "")
+        if repo:
+            try:
+                r = requests.get("https://github.com/%s/releases/download/epg/channels.json" % repo, timeout=60, headers=UA)
+                if r.status_code == 200:
+                    j = r.json()
+                    log("ℹ გამოყენებულია ბოლო წარმატებული არხების სია (Release-იდან)")
+            except Exception:
+                pass
+    if j is None:
+        log("⚠ არხების სია არ არის — ფილტრი გამორთულია")
         return None, None, []
-    try:
-        r = requests.get(url, timeout=60, headers=UA)
-        r.raise_for_status()
-        j = r.json()
-        ids = {str(x).lower() for x in j.get("ids", [])}
-        names = {str(x) for x in j.get("names", [])}
-        srcs = [str(x) for x in j.get("sources", []) if str(x).startswith("http")]
-        log("არხების სია: %d id, %d სახელის ვარიანტი, %d წყარო საიტიდან" % (len(ids), len(names), len(srcs)))
-        if not ids and not names:
-            log("⚠ სია ცარიელია — ფილტრი გამორთულია")
-            return None, None, srcs
-        return ids, names, srcs
-    except Exception as e:  # URL-ს არ ვბეჭდავთ (შეიცავს გასაღებს)
-        log("⚠ არხების სია ვერ ჩამოიტვირთა (%s) — ფილტრი გამორთულია" % type(e).__name__)
-        return None, None, []
+    ids, names, srcs = _parse_channels(j)
+    log("არხების სია: %d id, %d სახელის ვარიანტი, %d წყარო საიტიდან" % (len(ids), len(names), len(srcs)))
+    if not ids and not names:
+        log("⚠ სია ცარიელია — ფილტრი გამორთულია")
+        return None, None, srcs
+    return ids, names, srcs
 
 
 # ── ჩამოტვირთვა ───────────────────────────────────────────────────────────────────
