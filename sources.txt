@@ -1,0 +1,60 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  EPG წყაროები — პრიორიტეტი ზემოდან ქვემოთ (პირველი წყარო იმარჯვებს არხზე).
+#  თითო ხაზზე ერთი ბმული. # -ით დაწყებული ხაზი იგნორირდება.
+#  საკუთარის დასამატებლად უბრალოდ ახალი ხაზი ჩაწერეთ. .xml ან .xml.gz.
+#  ჩამოტვირთვის შედეგს ხედავთ Release "EPG" → report.txt
+#  ⚠ ლიცენზიის/გამოყენების პირობები ამ წყაროებზე თავად შეამოწმეთ.
+# ═══════════════════════════════════════════════════════════════════════════
+
+# ── რუსულენოვანი / CIS ─────────────────────────────────────────────────────
+https://epg.it999.ru/epg.xml.gz
+https://iptvx.one/EPG
+
+# ── epgshare01 — ქვეყნების მიხედვით (ყოველდღე ახლდება, ~4 დღე წინ) ─────────
+https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_AE1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_ALJAZEERA1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_IN1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_CA2.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_IE1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_NL1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_PT1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_BR1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_MX1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_NG1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_KE1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_NZ1.xml.gz
+
+# ── i.mjh.nz — Pluto TV / Samsung TV Plus / Plex / Roku ─────────────────────
+https://i.mjh.nz/PlutoTV/us.xml.gz
+https://i.mjh.nz/PlutoTV/gb.xml.gz
+https://i.mjh.nz/PlutoTV/de.xml.gz
+https://i.mjh.nz/PlutoTV/fr.xml.gz
+https://i.mjh.nz/PlutoTV/es.xml.gz
+https://i.mjh.nz/PlutoTV/it.xml.gz
+https://i.mjh.nz/SamsungTVPlus/us.xml.gz
+https://i.mjh.nz/SamsungTVPlus/gb.xml.gz
+https://i.mjh.nz/SamsungTVPlus/de.xml.gz
+https://i.mjh.nz/Plex/us.xml.gz
+https://i.mjh.nz/Plex/gb.xml.gz
+https://i.mjh.nz/Roku/all.xml.gz
+
+# ── არააქტიური (მხოლოდ საჭიროების შემთხვევაში მოხსენით #) ───────────────────
+# ძალიან დიდია (~200 MB .gz) — ფილტრის მიუხედავად აგება ნელია:
+# https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
+# დიდია (ათობით MB), მხოლოდ თუ ადგილობრივი ამერიკული არხები გჭირდებათ:
+# https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1.xml.gz
+# სხვა ვარიანტები, რომლებიც ხელით უნდა მოიძებნოს და შეამოწმოთ ბრაუზერში:
+#   https://epg.pw/xmltv.html   (ქვეყნების მიხედვით)
+#   https://www.open-epg.com/   (ქვეყნების მიხედვით)
