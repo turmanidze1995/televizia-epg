@@ -19,7 +19,8 @@ Televizia — ერთიანი EPG-ის აგება (GitHub Actions-�
   EPG_REPORT        ანგარიშის ფაილი (ნაგულისხმევი report.txt).
   EPG_DAYS          რამდენი დღით წინ შეინახოს პროგრამა (ნაგულისხმევი 4).
   EPG_PAST_H        რამდენი საათის წინანდელი პროგრამა შეინახოს (ნაგულისხმევი 6).
-  EPG_MAX_SRC_MB    ერთი წყაროს მაქს. ზომა ჩამოტვირთვისას (ნაგულისხმევი 150).
+  EPG_MAX_SRC_MB    ერთი წყაროს მაქს. ზომა ჩამოტვირთვისას (ნაგულისხმევი 1500).
+  EPG_ALLOW_UNFILTERED  =1 — არხების სიის გარეშეც ააგოს (ფაილი დიდი იქნება).
   EPG_OUT           გამოსავალი ფაილი (ნაგულისხმევი epg.xml.gz).
 """
 import gzip
@@ -40,7 +41,7 @@ E = os.environ.get
 OUT = E("EPG_OUT", "epg.xml.gz")
 DAYS = float(E("EPG_DAYS", "4") or 4)
 PAST_H = float(E("EPG_PAST_H", "6") or 6)
-MAX_SRC = int(float(E("EPG_MAX_SRC_MB", "150") or 150) * 1024 * 1024)
+MAX_SRC = int(float(E("EPG_MAX_SRC_MB", "1500") or 1500) * 1024 * 1024)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES_FILE = E("EPG_SOURCES_FILE", os.path.join(HERE, "sources.txt"))
@@ -188,6 +189,9 @@ def fetch(url, dest):
                         f.write(chunk)
             return True
         except Exception as e:
+            if isinstance(e, RuntimeError):          # ზომის ლიმიტი — განმეორებას აზრი არ აქვს
+                log("   ✗ %s (ლიმიტი %d MB; გაზარდეთ EPG_MAX_SRC_MB)" % (e, MAX_SRC // 1048576))
+                return False
             log("   ცდა %d ვერ შედგა: %s" % (attempt + 1, type(e).__name__))
             time.sleep(3 * (attempt + 1))
     return False
@@ -254,6 +258,10 @@ def main():
     wanted_ids, wanted_names, site_srcs = load_wanted()
 
     user = read_list(E("EPG_SOURCES") or "")
+    if wanted_ids is None and E("EPG_ALLOW_UNFILTERED") != "1":
+        log("✗ არხების სია არ არის — არაფილტრული ფაილი უზარმაზარი იქნებოდა, ამიტომ ძველი EPG რჩება უცვლელი.")
+        log("  გამოასწორეთ საიტის api/epg_channels.php (HTTP 200 + JSON) ან დროებით დააყენეთ EPG_ALLOW_UNFILTERED=1")
+        return 1
     sources = user + site_srcs
     if E("EPG_NO_DEFAULTS") != "1" and wanted_ids is not None:
         sources += load_file_sources()
