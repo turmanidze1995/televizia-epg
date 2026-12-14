@@ -1,0 +1,54 @@
+# ===== EPG წყაროები (რიგი = პრიორიტეტი) =====
+# არხის პროგრამას იღებს პირველი წყარო, სადაც ეს არხი არის. # = კომენტარი, ხაზის გამორთვა.
+# ჩავარდნილი წყარო სხვებს არ აჩერებს; Actions -> Summary-ში ჩანს OK/FAIL.
+
+# --- 1) თქვენი საკუთარი / ქართული ---
+http://epg.team/tvteam.xml.7.2
+
+# --- 2) რუსულენოვანი / CIS (ქართულ პლეილისტებში ხშირად რუსული არხებიც არის) ---
+https://iptvx.one/epg/epg.xml.gz
+http://www.teleguide.info/download/new3/xmltv.xml.gz
+http://epg.it999.ru/epg2.xml.gz
+https://epg.one/epg.xml.gz
+https://ottepg.ru/ottepg.xml.gz
+https://bcumedia.pro/epg.xml.gz
+http://epg.g-cdn.app/cbilling.xmltv.xml.gz
+https://epg.greatiptv.cc/iptv.xml.gz
+https://raw.githubusercontent.com/Apollo2000/TVGuide/master/utc.xml.gz
+
+# --- 3) epgshare01 — ქვეყნების მიხედვით (თურქეთი, ევროპა, ახლო აღმოსავლეთი, სპორტი) ---
+https://epgshare01.online/epgshare01/epg_ripper_TR1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_GR1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_CY1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_BG1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_NL1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_AT1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_SA1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_EG1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_IL1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_ALJAZEERA1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_BEIN1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_CA2.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz
+https://epgshare01.online/epgshare01/epg_ripper_IN1.xml.gz
+
+# --- 4) ბრიტანეთი (უფასო ეთერი) ---
+https://raw.githubusercontent.com/dp247/Freeview-EPG/master/epg.xml
+
+# --- 5) უფასო სტრიმინგ არხები (Pluto / Samsung TV Plus / Plex) ---
+https://i.mjh.nz/PlutoTV/us.xml.gz
+https://i.mjh.nz/SamsungTVPlus/us.xml.gz
+https://i.mjh.nz/Plex/us.xml.gz
+
+# --- 6) ბოლოს: დიდი გაერთიანებული ბაზები (ავსებენ ის არხებს, რაც ზემოთ არ იყო) ---
+https://epgshare01.online/epgshare01/epg_ripper_ALL_SOURCES1.xml.gz
+https://epg.pw/xmltv/epg_lite.xml.gz

@@ -1,179 +1,292 @@
 #!/usr/bin/env python3
 """
-TELEVIZIA.STORE — პატარა EPG-ის მწარმოებელი (GitHub Actions-ზე მუშაობს, ჰოსტინგი არ იტვირთება).
+გაერთიანებული EPG (XMLTV) აწყობა მრავალი ღია წყაროდან.
 
-1) საიტიდან იღებს არხების სიას (tvg-id + სახელის ვარიანტები) — CHANNELS_URL
-2) დიდ გარე XMLTV-ებს (EPG_SOURCES) ნაკადად კითხულობს (დისკზე/RAM-ში მთლიანად არ ინახავს)
-3) ტოვებს მხოლოდ საიტის არხებს და მხოლოდ საჭირო დროს (−3 დღე … +2 დღე), აღწერა მაქს. 160 სიმბოლო
-4) წერს ერთ პატარა epg.xml.gz-ს
-თუ რამე ჩავარდა (ცარიელი შედეგი) — გამოდის შეცდომით და ძველი გამოქვეყნებული ფაილი უცვლელი რჩება.
+შედეგი:
+  epg_full.xml.gz  — დიდი ერთიანი ბაზა (ყველა არხი ყველა წყაროდან)
+  epg.xml.gz       — თუ CHANNELS_URL მითითებულია: მხოლოდ თქვენი საიტის არხები (პატარა, აპებისთვის/საიტისთვის)
+                     თუ არ არის მითითებული: epg.xml.gz = სრული ბაზა
+
+წყაროები: epg_sources.txt (თითო ხაზზე ერთი URL, # = კომენტარი). რიგი = პრიორიტეტი:
+არხის პროგრამას იღებს პირველი წყარო, სადაც ის არის (დროები არ ირევა).
+
+გარემოს ცვლადები (არასავალდებულო): SOURCES_FILE, CHANNELS_URL (secret), KEEP_PAST_DAYS=3,
+KEEP_FUTURE_DAYS=5, DESC_MAX=300 (0 = აღწერის გარეშე), MIN_PROGRAMMES=1000, OUT_FILE, FULL_FILE
 """
-import calendar, gzip, json, os, re, sys, time, zlib, urllib3
+import gzip, json, os, re, shutil, sys, tempfile, time
 import xml.etree.ElementTree as ET
-import requests
+from datetime import datetime, timezone
+from xml.sax.saxutils import escape, quoteattr
 
-urllib3.disable_warnings()
-UA = {"User-Agent": "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
-BACK_S = int(os.environ.get("BACK_H", "72")) * 3600
-AHEAD_S = int(os.environ.get("AHEAD_H", "48")) * 3600
-OUT = os.environ.get("OUT", "epg.xml.gz")
-MIN_PROG = int(os.environ.get("MIN_PROG", "50"))
-DEFAULT_SRC = "http://epg.team/tvteam.xml.7.2"
+UA = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Safari/537.36"
+MAX_DOWNLOAD = 2_000_000_000
+DL_DEADLINE = 900  # წმ ერთ წყაროზე
 
-RE_PREFIX = re.compile(r"^[a-z]{2,3}\s*:\s*", re.I)
-RE_QUAL = re.compile(r"\s+(hd|fhd|uhd|4k|sd)$", re.I)
-RE_NON = re.compile(r"[\W_]+", re.U)
-RE_CTRL = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F]")
-RE_TIME = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?")
+PAST = int(os.environ.get("KEEP_PAST_DAYS", "3"))
+FUTURE = int(os.environ.get("KEEP_FUTURE_DAYS", "5"))
+DESC_MAX = int(os.environ.get("DESC_MAX", "300"))
+MIN_PROG = int(os.environ.get("MIN_PROGRAMMES", "1000"))
+OUT_FILE = os.environ.get("OUT_FILE", "epg.xml.gz")
+FULL_FILE = os.environ.get("FULL_FILE", "epg_full.xml.gz")
+SOURCES_FILE = os.environ.get("SOURCES_FILE", "epg_sources.txt")
 
-
-def variants(name):
-    a = RE_PREFIX.sub("", (name or "").strip().lower()).strip()
-    if not a:
-        return []
-    b = RE_QUAL.sub("", a).strip()
-    c = RE_NON.sub("", b)
-    out = []
-    for x in (a, b, c):
-        if x and x not in out:
-            out.append(x)
-    return out
+TS_RE = re.compile(r"^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?")
 
 
-def xtime(s):
-    m = RE_TIME.match((s or "").strip())
+def parse_ts(s):
+    m = TS_RE.match((s or "").strip())
     if not m:
         return 0
     y, mo, d, h, mi, se, tz = m.groups()
-    ts = calendar.timegm((int(y), int(mo), int(d), int(h), int(mi), int(se or 0)))
+    try:
+        ts = int(datetime(int(y), int(mo), int(d), int(h), int(mi), int(se or 0), tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        return 0
     if tz:
-        sign = -1 if tz[0] == "-" else 1
-        ts -= sign * (int(tz[1:3]) * 3600 + int(tz[3:5]) * 60)
+        ts -= (-1 if tz[0] == "-" else 1) * (int(tz[1:3]) * 3600 + int(tz[3:5]) * 60)
     return ts
 
 
-def esc(s):
-    s = RE_CTRL.sub("", s or "")
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+def fmt_ts(ts):
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y%m%d%H%M%S +0000")
 
 
-def chunks(url):
-    """ჩამოტვირთვა ნაწილებად (1MB); .gz-ს მყისიერად ვშლით — მთლიანი ფაილი არსად ინახება"""
-    r = requests.get(url, headers=UA, stream=True, timeout=(20, 120), verify=False)
-    r.raise_for_status()
-    dec = None
-    first = True
+def download(url, dest):
+    if url.startswith("/") or url.startswith("file:"):
+        shutil.copyfile(url.replace("file://", ""), dest)
+        return
+    import requests
+    last = None
+    for attempt in range(3):
+        try:
+            t0 = time.time()
+            with requests.get(url, stream=True, timeout=(15, 120), headers={"User-Agent": UA}) as r:
+                r.raise_for_status()
+                size = 0
+                with open(dest, "wb") as f:
+                    for chunk in r.raw.stream(1 << 20, decode_content=False):
+                        size += len(chunk)
+                        if size > MAX_DOWNLOAD:
+                            raise RuntimeError("ფაილი ძალიან დიდია")
+                        if time.time() - t0 > DL_DEADLINE:
+                            raise RuntimeError("ჩამოტვირთვა ძალიან ნელია")
+                        f.write(chunk)
+            return
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(3 * (attempt + 1))
+    raise RuntimeError(str(last))
+
+
+def open_xml(path):
+    with open(path, "rb") as f:
+        magic = f.read(2)
+    return gzip.open(path, "rb") if magic == b"\x1f\x8b" else open(path, "rb")
+
+
+def norm(s):
+    s = (s or "").lower().strip()
+    s = re.sub(r"^[a-z]{2,3}\s*:\s*", "", s)
+    s = re.sub(r"\s+(hd|fhd|uhd|4k|sd)$", "", s)
+    return re.sub(r"[\W_]+", "", s)
+
+
+def load_wanted(url, work):
+    """საიტის არხების სია (M3U / JSON / ტექსტი) -> (raw id-ები, ნორმალიზებული სახელები)."""
+    p = os.path.join(work, "wanted.bin")
     try:
-        for part in r.iter_content(chunk_size=1 << 20):
-            if not part:
-                continue
-            if first:
-                first = False
-                if part[:2] == b"\x1f\x8b":
-                    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            yield dec.decompress(part) if dec else part
-        if dec:
-            tail = dec.flush()
-            if tail:
-                yield tail
-    finally:
-        r.close()
+        download(url, p)
+    except Exception:
+        raise RuntimeError("CHANNELS_URL ვერ ჩაიტვირთა")
+    data = open(p, "rb").read()
+    if data[:2] == b"\x1f\x8b":
+        data = gzip.decompress(data)
+    text = data.decode("utf-8", "ignore")
+    os.remove(p)
+    cand = set()
+    try:
+        def walk(o):
+            if isinstance(o, str):
+                cand.add(o)
+            elif isinstance(o, dict):
+                for v in o.values():
+                    walk(v)
+            elif isinstance(o, list):
+                for v in o:
+                    walk(v)
+        walk(json.loads(text))
+    except ValueError:
+        for m in re.finditer(r'(?:tvg-id|tvg-name)="([^"]*)"', text):
+            cand.add(m.group(1))
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("#EXTINF"):
+                cand.add(line.rsplit(",", 1)[-1])
+            elif line and not line.startswith("#") and not re.match(r"https?://", line) and len(line) < 100:
+                cand.add(line)
+    ids = {c.strip().lower() for c in cand if c.strip()}
+    names = {norm(c) for c in cand if len(norm(c)) >= 3}
+    if not ids:
+        raise RuntimeError("CHANNELS_URL-იდან არხი ვერ ამოვიკითხე")
+    return ids, names
 
 
-def process(url, want_ids, want_names, found, now, progs, chans):
-    lo, hi = now - BACK_S, now + AHEAD_S
-    keep = set()
-    root = None
-    n_prog = 0
-    parser = ET.XMLPullParser(events=("start", "end"))
+class Out:
+    def __init__(self, work, tag):
+        self.chan_path = os.path.join(work, f"{tag}_channels.xml")
+        self.prog_path = os.path.join(work, f"{tag}_programmes.xml")
+        self.chan = open(self.chan_path, "w", encoding="utf-8")
+        self.prog = open(self.prog_path, "w", encoding="utf-8")
+        self.n_ch = 0
+        self.n_pr = 0
 
-    def handle():
-        nonlocal root, n_prog
-        for ev, el in parser.read_events():
+    def close(self):
+        self.chan.close()
+        self.prog.close()
+
+    def assemble(self, dest):
+        self.close()
+        tmp = dest + ".part"
+        with gzip.open(tmp, "wb", compresslevel=9) as out:
+            out.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="televizia-epg">\n'.encode())
+            for p in (self.chan_path, self.prog_path):
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, out, 1 << 20)
+            out.write(b"</tv>\n")
+        os.replace(tmp, dest)
+
+
+def process_source(idx, url, work, st, lo, hi):
+    raw = os.path.join(work, f"src{idx}.bin")
+    download(url, raw)
+    full, filt, wanted = st["full"], st["filt"], st["wanted"]
+    owner, chans, wanted_ids = st["owner"], st["chans"], st["wanted_ids"]
+    seen = set()  # დუბლიკატები მხოლოდ ამ წყაროს შიგნით (მეხსიერების დასაზოგად)
+    c_new = p_new = 0
+    with open_xml(raw) as fh:
+        root = None
+        for ev, el in ET.iterparse(fh, events=("start", "end")):
             if ev == "start":
                 if root is None:
                     root = el
                 continue
             tag = el.tag
             if tag == "channel":
-                cid = (el.get("id") or "").strip().lower()
-                dns = [(d.text or "").strip() for d in el.findall("display-name")]
-                hit = cid in want_ids or any(v in want_names for d in dns for v in variants(d))
-                if hit and cid and cid not in found:
-                    keep.add(cid)
-                    found.add(cid)
-                    chans[cid] = ((el.get("id") or "").strip(), dns)
-                root.clear()
+                cid = (el.get("id") or "").strip()
+                key = cid.lower()
+                if cid and key not in chans:
+                    chans.add(key)
+                    dns = [(d.text or "").strip() for d in el.findall("display-name") if (d.text or "").strip()]
+                    icon = el.find("icon")
+                    xml = f"<channel id={quoteattr(cid)}>" + "".join(f"<display-name>{escape(n)}</display-name>" for n in dns)
+                    if icon is not None and icon.get("src"):
+                        xml += f"<icon src={quoteattr(icon.get('src'))}/>"
+                    xml += "</channel>\n"
+                    full.chan.write(xml)
+                    c_new += 1
+                    if wanted:
+                        ids, names = wanted
+                        if key in ids or norm(cid) in names or any(norm(n) in names for n in dns):
+                            filt.chan.write(xml)
+                            wanted_ids.add(key)
+                el.clear()
             elif tag == "programme":
-                cid = (el.get("channel") or "").strip().lower()
-                if cid in keep:
-                    s, e = xtime(el.get("start")), xtime(el.get("stop"))
-                    if s and e and e >= lo and s <= hi:
-                        t = el.find("title")
+                cid = (el.get("channel") or "").strip()
+                key = cid.lower()
+                s, e = parse_ts(el.get("start")), parse_ts(el.get("stop"))
+                if cid and s and e and e >= lo and s <= hi and owner.setdefault(key, idx) == idx and (key, s) not in seen:
+                    t = el.find("title")
+                    title = escape((t.text or "").strip()) if t is not None else ""
+                    if title:
+                        seen.add((key, s))
+                        out = f"<programme start=\"{fmt_ts(s)}\" stop=\"{fmt_ts(e)}\" channel={quoteattr(cid)}><title>{title}</title>"
                         d = el.find("desc")
-                        progs.setdefault(cid, []).append(
-                            (s, e, (t.text or "").strip() if t is not None else "",
-                             ((d.text or "").strip()[:160]) if d is not None else ""))
-                        n_prog += 1
+                        if DESC_MAX > 0 and d is not None and (d.text or "").strip():
+                            out += f"<desc>{escape((d.text or '').strip()[:DESC_MAX])}</desc>"
+                        c = el.find("category")
+                        if c is not None and (c.text or "").strip():
+                            out += f"<category>{escape(c.text.strip()[:60])}</category>"
+                        out += "</programme>\n"
+                        full.prog.write(out)
+                        p_new += 1
+                        if wanted and key in wanted_ids:
+                            filt.prog.write(out)
+                            filt.n_pr += 1
+                el.clear()
+            if root is not None and len(root) > 500:
                 root.clear()
-
-    for data in chunks(url):
-        parser.feed(data)
-        handle()
-    parser.close()
-    handle()
-    return len(keep), n_prog
+    os.remove(raw)
+    return c_new, p_new
 
 
 def main():
-    ch_url = os.environ.get("CHANNELS_URL", "").strip()
-    if not ch_url:
-        sys.exit("CHANNELS_URL (secret EPG_CHANNELS_URL) არ არის მითითებული")
-    r = requests.get(ch_url, headers=UA, timeout=180)
-    r.raise_for_status()
-    j = r.json()
-    want_ids = {str(x).lower() for x in j.get("ids", [])}
-    want_names = {str(x) for x in j.get("names", [])}
-    print(f"საიტის არხები: {len(want_ids)} tvg-id, {len(want_names)} სახელის ვარიანტი")
-    if not want_ids and not want_names:
-        sys.exit("არხების სია ცარიელია")
+    if os.environ.get("EPG_SOURCES"):
+        lines = os.environ["EPG_SOURCES"].splitlines()
+    elif os.path.exists(SOURCES_FILE):
+        lines = open(SOURCES_FILE, encoding="utf-8").read().splitlines()
+    else:
+        print(f"{SOURCES_FILE} ვერ ვიპოვე", file=sys.stderr)
+        return 1
+    sources = [l.strip() for l in lines if l.strip() and not l.strip().startswith("#")]
+    if not sources:
+        print("წყაროების სია ცარიელია", file=sys.stderr)
+        return 1
 
-    srcs = [u.strip() for u in re.split(r"[\s,]+", os.environ.get("EPG_SOURCES", "") or DEFAULT_SRC) if u.strip()]
-    for u in j.get("sources", []):          # საიტზე playlist-ებში მითითებული EPG წყაროები — ავტომატურად ემატება
-        u = str(u).strip()
-        if u.startswith("http") and u not in srcs and "televizia-epg" not in u:
-            srcs.append(u)
-    print(f"წყაროები: {len(srcs)}")
     now = int(time.time())
-    found, progs, chans = set(), {}, {}
-    ok_any = False
-    for u in srcs:
+    lo, hi = now - PAST * 86400, now + FUTURE * 86400
+    work = tempfile.mkdtemp(prefix="epg_")
+
+    wanted = None
+    if os.environ.get("CHANNELS_URL"):
+        try:
+            wanted = load_wanted(os.environ["CHANNELS_URL"], work)
+            print(f"საიტის არხების სია ჩაიტვირთა: {len(wanted[0])} id, {len(wanted[1])} სახელი")
+        except Exception as e:  # noqa: BLE001
+            print(str(e), "— ბილდი გაუქმდა (დიდი ფაილი epg.xml.gz-ად არ გამოქვეყნდება)", file=sys.stderr)
+            return 1
+
+    st = {"full": Out(work, "full"), "filt": Out(work, "filt") if wanted else None,
+          "wanted": wanted, "owner": {}, "chans": set(), "wanted_ids": set()}
+    report, tot_c, tot_p = [], 0, 0
+    for i, url in enumerate(sources):
         t0 = time.time()
         try:
-            nc, npg = process(u, want_ids, want_names, found, now, progs, chans)
-            ok_any = True
-            print(f"OK   {u}: +{nc} არხი, +{npg} გადაცემა ({time.time() - t0:.0f} წმ)")
-        except Exception as ex:   # ერთი წყაროს ჩავარდნა სხვებს არ აჩერებს (ნაწილობრივი შედეგიც გვარგა)
-            print(f"FAIL {u}: {type(ex).__name__}: {ex}")
-    total = sum(len(v) for v in progs.values())
-    if not ok_any or total < MIN_PROG:
-        sys.exit(f"შედეგი ძალიან მცირეა ({total} გადაცემა) — ფაილი არ იცვლება")
+            c, p = process_source(i, url, work, st, lo, hi)
+            tot_c += c
+            tot_p += p
+            report.append(f"OK    +{c:>6} არხი +{p:>8} გადაც. {time.time() - t0:4.0f}წმ  {url}")
+        except Exception as e:  # noqa: BLE001
+            report.append(f"FAIL  {url}  ({str(e)[:100]})")
+        print(report[-1], flush=True)
 
-    with gzip.open(OUT, "wt", encoding="utf-8", compresslevel=9) as f:
-        f.write('<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="televizia.store epg-build">\n')
-        for cid, (orig, dns) in chans.items():
-            if cid not in progs:
-                continue
-            f.write(f'<channel id="{esc(orig)}">' + "".join(f"<display-name>{esc(d)}</display-name>" for d in dns if d) + "</channel>\n")
-        for cid, lst in progs.items():
-            orig = chans[cid][0]
-            for s, e, t, d in sorted(lst):
-                f.write(f'<programme start="{time.strftime("%Y%m%d%H%M%S", time.gmtime(s))} +0000" '
-                        f'stop="{time.strftime("%Y%m%d%H%M%S", time.gmtime(e))} +0000" channel="{esc(orig)}">'
-                        f'<title>{esc(t)}</title>' + (f"<desc>{esc(d)}</desc>" if d else "") + "</programme>\n")
-        f.write("</tv>\n")
-    print(f"მზადაა: {OUT}, {os.path.getsize(OUT) / 1024:.0f} KB, {len(progs)} არხი, {total} გადაცემა")
+    if tot_p < MIN_PROG:
+        print(f"გადაცემები მხოლოდ {tot_p} (<{MIN_PROG}) — ბილდი გაუქმდა, ძველი EPG არ იცვლება", file=sys.stderr)
+        return 1
+
+    st["full"].n_pr = tot_p
+    if wanted:
+        if st["filt"].n_pr < 1:
+            print("თქვენი არხებიდან არცერთი არ დაემთხვა — ბილდი გაუქმდა", file=sys.stderr)
+            return 1
+        st["filt"].assemble(OUT_FILE)
+        st["full"].assemble(FULL_FILE)
+        files = [(OUT_FILE, f"თქვენი არხები: {len(st['wanted_ids'])}, გადაცემა: {st['filt'].n_pr}"),
+                 (FULL_FILE, f"სრული ბაზა: {tot_c} არხი, {tot_p} გადაცემა")]
+    else:
+        st["full"].assemble(OUT_FILE)
+        files = [(OUT_FILE, f"სრული ბაზა: {tot_c} არხი, {tot_p} გადაცემა")]
+
+    summary = [f"{n}: {os.path.getsize(n) / 1048576:.1f} MB — {d}" for n, d in files] + [""] + report
+    with open("epg_report.txt", "w", encoding="utf-8") as f:
+        f.write("\n".join(summary) + "\n")
+    print("\n".join(summary))
+    sp = os.environ.get("GITHUB_STEP_SUMMARY")
+    if sp:
+        with open(sp, "a", encoding="utf-8") as f:
+            f.write("### EPG\n```\n" + "\n".join(summary) + "\n```\n")
+    shutil.rmtree(work, ignore_errors=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
